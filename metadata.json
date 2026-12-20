@@ -1,0 +1,6 @@
+{
+  "name": "NCET Student Hub",
+  "description": "Independent student community and collaboration platform for Nagarjuna College of Engineering and Technology students to discuss, share study materials, build project teams, and connect across clubs and careers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

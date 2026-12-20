@@ -1,0 +1,330 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global hardened helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'gauravgupta4321td@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidBoundedStringList(data, key, maxItems) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxItems &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= 40))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserPrivate(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'department', 'semester', 'section', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'department', 'semester', 'section', 'updatedAt']) &&
+        data.uid == expectedUid &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.role in ['student', 'faculty', 'moderator', 'super_admin'] &&
+        data.department is string && data.department.size() >= 2 && data.department.size() <= 80 &&
+        data.semester is number && data.semester >= 1 && data.semester <= 8 &&
+        data.section is string && data.section.size() >= 1 && data.section.size() <= 16 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'department', 'semester', 'section', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'department', 'semester', 'section', 'bio', 'skills', 'interests', 'githubUrl', 'linkedinUrl', 'portfolioUrl', 'updatedAt']) &&
+        data.uid == expectedUid &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.department is string && data.department.size() >= 2 && data.department.size() <= 80 &&
+        data.semester is number && data.semester >= 1 && data.semester <= 8 &&
+        data.section is string && data.section.size() >= 1 && data.section.size() <= 16 &&
+        isValidOptionalString(data, 'bio', 500) &&
+        isValidBoundedStringList(data, 'skills', 15) &&
+        isValidBoundedStringList(data, 'interests', 10) &&
+        isValidOptionalString(data, 'githubUrl', 200) &&
+        isValidOptionalString(data, 'linkedinUrl', 200) &&
+        isValidOptionalString(data, 'portfolioUrl', 200) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDiscussion(data) {
+      return data.keys().hasAll(['authorId', 'authorName', 'authorDepartment', 'title', 'body', 'category', 'likesCount', 'commentsCount', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['authorId', 'authorName', 'authorDepartment', 'title', 'body', 'category', 'tags', 'likesCount', 'commentsCount', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80 &&
+        data.authorDepartment is string && data.authorDepartment.size() >= 2 && data.authorDepartment.size() <= 80 &&
+        data.title is string && data.title.size() >= 4 && data.title.size() <= 140 &&
+        data.body is string && data.body.size() >= 10 && data.body.size() <= 3000 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        isValidBoundedStringList(data, 'tags', 8) &&
+        data.likesCount is number && data.likesCount >= 0 &&
+        data.commentsCount is number && data.commentsCount >= 0 &&
+        data.status in ['published', 'flagged', 'removed'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'ownerName', 'title', 'summary', 'objectives', 'category', 'status', 'progress', 'memberCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'ownerName', 'title', 'summary', 'objectives', 'category', 'status', 'techStack', 'neededRoles', 'progress', 'memberCount', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 400 &&
+        data.objectives is string && data.objectives.size() >= 10 && data.objectives.size() <= 2000 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        data.status in ['Idea', 'Looking for Team', 'In Progress', 'Completed'] &&
+        isValidBoundedStringList(data, 'techStack', 10) &&
+        isValidBoundedStringList(data, 'neededRoles', 8) &&
+        data.progress is number && data.progress >= 0 && data.progress <= 100 &&
+        data.memberCount is number && data.memberCount >= 1 && data.memberCount <= 50 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMaterial(data) {
+      return data.keys().hasAll(['uploaderId', 'uploaderName', 'title', 'subject', 'department', 'semester', 'resourceType', 'fileName', 'approvalStatus', 'downloadsCount', 'ratingAvg', 'ratingCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uploaderId', 'uploaderName', 'title', 'subject', 'department', 'semester', 'resourceType', 'fileName', 'externalUrl', 'approvalStatus', 'downloadsCount', 'ratingAvg', 'ratingCount', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uploaderId) &&
+        data.uploaderName is string && data.uploaderName.size() >= 2 && data.uploaderName.size() <= 80 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 80 &&
+        data.department is string && data.department.size() >= 2 && data.department.size() <= 80 &&
+        data.semester is number && data.semester >= 1 && data.semester <= 8 &&
+        data.resourceType in ['Notes PDF', 'Question Paper', 'Lab Manual', 'Assignment', 'Reference Deck'] &&
+        data.fileName is string && data.fileName.size() >= 3 && data.fileName.size() <= 140 &&
+        isValidOptionalString(data, 'externalUrl', 300) &&
+        data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        data.downloadsCount is number && data.downloadsCount >= 0 &&
+        data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
+        data.ratingCount is number && data.ratingCount >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
+        isValidId(data.reporterId) &&
+        data.targetType in ['discussion', 'project', 'material'] &&
+        isValidId(data.targetId) &&
+        data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 500 &&
+        data.status in ['open', 'resolved', 'dismissed'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['authorId', 'title', 'body', 'category', 'createdAt']) &&
+        data.keys().hasOnly(['authorId', 'title', 'body', 'category', 'createdAt']) &&
+        isValidId(data.authorId) &&
+        data.title is string && data.title.size() >= 4 && data.title.size() <= 140 &&
+        data.body is string && data.body.size() >= 10 && data.body.size() <= 1500 &&
+        data.category in ['Academic', 'Event', 'Placement', 'Community'] &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserPrivate(incoming(), userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().role == 'student' &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserPrivate(incoming(), userId) &&
+        incoming().updatedAt == request.time && (
+          (isOwner(userId) &&
+            incoming().uid == existing().uid &&
+            incoming().email == existing().email &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'semester', 'section', 'updatedAt'])) ||
+          (isAdmin() &&
+            incoming().uid == existing().uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'department', 'semester', 'section', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && existing().semester >= 1 && existing().semester <= 8;
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        isOwner(userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'semester', 'section', 'bio', 'skills', 'interests', 'githubUrl', 'linkedinUrl', 'portfolioUrl', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /discussions/{discussionId} {
+      allow get: if isSignedIn() && isValidId(discussionId) && (existing().status == 'published' || existing().authorId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().status == 'published' || existing().authorId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(discussionId) &&
+        isValidDiscussion(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().likesCount == 0 &&
+        incoming().commentsCount == 0 &&
+        incoming().status == 'published' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(discussionId) &&
+        isValidDiscussion(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().authorId == request.auth.uid &&
+            existing().status != 'removed' &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'tags', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(discussionId) && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId);
+      allow list: if isSignedIn() && existing().memberCount >= 1;
+      allow create: if isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().memberCount == 1 &&
+        incoming().progress >= 0 && incoming().progress <= 100 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(projectId) &&
+        isValidProject(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid &&
+            existing().status != 'Completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'objectives', 'category', 'status', 'techStack', 'neededRoles', 'progress', 'memberCount', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /materials/{materialId} {
+      allow get: if isSignedIn() && isValidId(materialId) && (existing().approvalStatus == 'approved' || existing().uploaderId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().approvalStatus == 'approved' || existing().uploaderId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(materialId) &&
+        isValidMaterial(incoming()) &&
+        incoming().uploaderId == request.auth.uid &&
+        incoming().approvalStatus == 'pending' &&
+        incoming().downloadsCount == 0 &&
+        incoming().ratingAvg == 0 &&
+        incoming().ratingCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(materialId) &&
+        isValidMaterial(incoming()) &&
+        incoming().uploaderId == existing().uploaderId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'updatedAt'])) ||
+          (existing().uploaderId == request.auth.uid &&
+            existing().approvalStatus == 'pending' &&
+            incoming().approvalStatus == existing().approvalStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'department', 'semester', 'resourceType', 'fileName', 'externalUrl', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(materialId) && (existing().uploaderId == request.auth.uid || isAdmin());
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().reporterId == existing().reporterId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin();
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId);
+      allow list: if isSignedIn() && existing().category in ['Academic', 'Event', 'Placement', 'Community'];
+      allow create: if isAdmin() &&
+        isValidId(announcementId) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(announcementId) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category']);
+      allow delete: if isAdmin();
+    }
+  }
+}
